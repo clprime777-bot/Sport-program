@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Verrou Sport">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Verrou Sport</title>
+<meta name="claude:search" content="Application de programme sportif en français : on définit ses exercices par jour, on valide ses objectifs, on suit sa série et on crée des rappels d'entraînement.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
+<style>
+:root{--bg:#f4f1ec;--card:#fff;--ink:#181a1d;--mute:#666b72;--line:#dedad2;--accent:#c2441c;--ok:#1d7a4c;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121416;--card:#1c1f23;--ink:#f0eee9;--mute:#9aa0a8;--line:#30343a;--accent:#f06a3c;--ok:#4cc286;--on:#121416;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121416;--card:#1c1f23;--ink:#f0eee9;--mute:#9aa0a8;--line:#30343a;--accent:#f06a3c;--ok:#4cc286;--on:#121416;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom))}
+h1,h2,.big{font-family:"Barlow Condensed",system-ui,sans-serif;line-height:1.05;margin:0}
+h1{font-size:30px}h2{font-size:22px;margin:22px 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>.grow{flex:1;min-width:0}
+.mute{color:var(--mute);font-size:14px}
+button,.btn,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:9px 13px;min-height:42px}
+button,.btn{font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+input,textarea,select{width:100%}textarea{min-height:90px;font-size:13px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.days{display:flex;gap:4px;margin:8px 0}.days button{flex:1;padding:6px 0;min-width:0}
+.days button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.status{border-radius:14px;padding:18px;color:var(--on);background:var(--accent);margin:14px 0}
+.status.open{background:var(--ok)}.status .big{font-size:34px}
+.bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--accent)}
+.done .bar i{background:var(--ok)}
+.count{font-family:"Barlow Condensed",sans-serif;font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;max-width:130px;border:0;background:none;color:var(--mute);padding:8px 2px}
+nav button[aria-selected=true]{color:var(--accent)}
+ol{padding-left:20px}li{margin-bottom:6px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<div class="row"><h1 class="grow">Verrou Sport</h1><span class="count" id="streak"></span></div>
+
+<section id="t-today">
+  <div class="mute" id="date"></div>
+  <div id="status" class="status"></div>
+  <div id="todayList"></div>
+</section>
+
+<section id="t-prog" hidden>
+  <h2>Mon programme</h2>
+  <div id="progList"></div>
+  <form class="card" id="exForm">
+    <div class="row"><strong class="grow" id="exTitle">Nouvel exercice</strong></div>
+    <p><input id="exName" placeholder="Exercice (ex. Squats)" aria-label="Exercice" required maxlength="40"></p>
+    <div class="row">
+      <input class="grow" style="width:auto" id="exTarget" type="number" min="1" step="any" placeholder="Objectif" aria-label="Objectif" required>
+      <select class="grow" style="width:auto" id="exUnit" aria-label="Unité"><option>reps</option><option>sec</option><option>min</option><option>m</option><option>km</option></select>
+    </div>
+    <div class="days" id="exDays"></div>
+    <div class="row"><button class="primary grow" type="submit">Enregistrer</button><button type="button" id="exCancel" hidden>Annuler</button></div>
+  </form>
+  <h2>Sauvegarde</h2>
+  <div class="card">
+    <textarea id="backup" aria-label="Sauvegarde" placeholder="Colle ici une sauvegarde pour la restaurer"></textarea>
+    <div class="row"><button class="grow" id="exp" type="button">Exporter</button><button class="grow" id="imp" type="button">Restaurer</button></div>
+    <div class="mute" id="bkMsg"></div>
+  </div>
+</section>
+
+<section id="t-rem" hidden>
+  <h2>Rappels</h2>
+  <p class="mute">Crée un rappel puis ajoute-le à ton agenda : c'est lui qui te notifiera, même appli fermée.</p>
+  <div id="remList"></div>
+  <form class="card" id="remForm">
+    <p style="margin-top:0"><input id="remText" placeholder="Message (ex. Séance !)" aria-label="Message" required maxlength="60"></p>
+    <input id="remTime" type="time" value="18:00" aria-label="Heure" required>
+    <div class="days" id="remDays"></div>
+    <button class="primary" type="submit" style="width:100%">Créer le rappel</button>
+  </form>
+</section>
+
+</main>
+
+<nav role="tablist">
+  <button data-tab="today">Aujourd'hui</button><button data-tab="prog">Programme</button><button data-tab="rem">Rappels</button>
+</nav>
+
+<script>
+const KEY='verrouSport.v1', ALL=[1,2,3,4,5,6,0], L=['D','L','M','M','J','V','S'], NAMES=['dim','lun','mar','mer','jeu','ven','sam'], BY=['SU','MO','TU','WE','TH','FR','SA'];
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const fresh=()=>({ex:[{id:'a',name:'Pompes',target:40,unit:'reps',days:[...ALL]},{id:'b',name:'Abdos',target:40,unit:'reps',days:[...ALL]}],log:{},rem:[]});
+function clean(d){const f=fresh();if(!d||!Array.isArray(d.ex))return null;return Object.assign(f,d)}
+let S=fresh();
+try{S=clean(JSON.parse(localStorage.getItem(KEY)))||S}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const planned=d=>S.ex.filter(x=>x.days.includes(d.getDay()));
+const val=(k,id)=>(S.log[k]&&S.log[k].v[id])||0;
+const complete=d=>planned(d).every(x=>val(key(d),x.id)>=x.target);
+function el(tag,attrs={},...kids){const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k.startsWith('on'))n[k]=v;else n.setAttribute(k,v)}n.append(...kids);return n}
+
+/* série : jours de sport consécutifs validés */
+function streak(){
+  const d=new Date();let n=0;
+  if(planned(d).length&&S.log[key(d)]?.ok)n++;
+  for(let i=0;i<730;i++){d.setDate(d.getDate()-1);const r=S.log[key(d)];if(r?.ok)n++;else if(planned(d).length)break}
+  return n;
+}
+
+function setVal(x,v){
+  const d=new Date(),k=key(d);
+  S.log[k]=S.log[k]||{v:{}};
+  S.log[k].v[x.id]=Math.max(0,Math.round(v*100)/100);
+  S.log[k].ok=planned(d).length>0&&complete(d);
+  save();render();
+}
+
+function renderToday(){
+  const d=new Date(),k=key(d),list=planned(d),left=list.filter(x=>val(k,x.id)<x.target).length;
+  $('date').textContent=d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+  $('status').className='status'+(left?'':' open');
+  $('status').replaceChildren(
+    el('div',{class:'big'},left?'Séance à faire':list.length?'Séance validée':'Jour de repos'),
+    el('div',{},left?`Encore ${left} objectif${left>1?'s':''} à valider.`:list.length?'Bien joué, à demain.':'Récupère bien.'));
+  $('todayList').replaceChildren(...list.map(x=>{
+    const v=val(k,x.id),done=v>=x.target,step=x.unit==='km'?1:x.unit==='m'?100:x.unit==='min'?1:10;
+    const free=el('input',{type:'number',min:'0',step:'any',placeholder:'Autre',class:'grow',style:'width:80px','aria-label':'Ajouter une quantité pour '+x.name,id:'add-'+x.id});
+    free.onkeydown=e=>{if(e.key==='Enter')add()};
+    const add=()=>{const n=parseFloat(free.value);if(n)setVal(x,val(key(new Date()),x.id)+n)};
+    return el('div',{class:'card'+(done?' done':'')},
+      el('div',{class:'row'},el('strong',{class:'grow'},x.name),el('span',{class:'count'},`${v} / ${x.target} ${x.unit}`)),
+      el('div',{class:'bar'},el('i',{style:`width:${Math.min(100,v/x.target*100)}%`})),
+      done?el('div',{class:'row'},el('span',{class:'grow mute'},'✓ Objectif atteint'),el('button',{type:'button',onclick:()=>setVal(x,0)},'Remettre à 0'))
+          :el('div',{class:'row'},el('button',{type:'button',onclick:()=>setVal(x,v+step)},'+'+step),free,el('button',{type:'button',onclick:add},'OK'),el('button',{type:'button',class:'primary',onclick:()=>setVal(x,x.target)},'Tout fait')));
+  }));
+  }
+
+const daysLabel=a=>a.length===7?'Tous les jours':ALL.filter(i=>a.includes(i)).map(i=>NAMES[i]).join(', ');
+function picker(box,set){
+  box.replaceChildren(...ALL.map(i=>el('button',{type:'button','aria-pressed':set.has(i),'aria-label':NAMES[i],onclick:e=>{set.has(i)?set.delete(i):set.add(i);e.currentTarget.setAttribute('aria-pressed',set.has(i))}},L[i])));
+}
+function delBtn(fn){const b=el('button',{type:'button'},'Supprimer');b.onclick=()=>{if(b.dataset.sure)fn();else{b.dataset.sure=1;b.textContent='Confirmer ?'}};return b}
+
+let exDays=new Set(ALL),editing=null,remDays=new Set(ALL);
+function resetEx(){editing=null;exDays=new Set(ALL);$('exForm').reset();$('exTitle').textContent='Nouvel exercice';$('exCancel').hidden=true;picker($('exDays'),exDays)}
+function refreshOk(){const d=new Date(),r=S.log[key(d)];if(r)r.ok=planned(d).length>0&&complete(d)}
+function renderProg(){
+  $('progList').replaceChildren(...S.ex.map(x=>el('div',{class:'card row'},
+    el('div',{class:'grow'},el('strong',{},`${x.name} : ${x.target} ${x.unit}`),el('div',{class:'mute'},daysLabel(x.days))),
+    el('button',{type:'button',onclick:()=>{editing=x.id;exDays=new Set(x.days);$('exName').value=x.name;$('exTarget').value=x.target;$('exUnit').value=x.unit;$('exTitle').textContent='Modifier';$('exCancel').hidden=false;picker($('exDays'),exDays);$('exForm').scrollIntoView()}},'Modifier'),
+    delBtn(()=>{S.ex=S.ex.filter(y=>y.id!==x.id);refreshOk();save();resetEx();render()}))));
+}
+$('exForm').onsubmit=e=>{
+  e.preventDefault();
+  const name=$('exName').value.trim(),target=parseFloat($('exTarget').value);
+  if(!name||!(target>0)||!exDays.size)return;
+  const x={id:editing||uid(),name,target,unit:$('exUnit').value,days:[...exDays]};
+  const i=S.ex.findIndex(y=>y.id===x.id);i<0?S.ex.push(x):S.ex[i]=x;
+  refreshOk();save();resetEx();render();
+};
+$('exCancel').onclick=resetEx;
+
+function calLink(r){
+  const d=new Date(),[h,m]=r.time.split(':').map(Number);
+  d.setHours(h,m,0,0);
+  while(d<new Date()||!r.days.includes(d.getDay()))d.setDate(d.getDate()+1);
+  const f=t=>key(t).replace(/-/g,'')+'T'+String(t.getHours()).padStart(2,'0')+String(t.getMinutes()).padStart(2,'0')+'00';
+  const end=new Date(+d+15*6e4);
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent(r.text)+'&dates='+f(d)+'/'+f(end)+'&recur='+encodeURIComponent('RRULE:FREQ=WEEKLY;BYDAY='+r.days.map(i=>BY[i]).join(','));
+}
+function icsLink(r){
+  const start=new URL(calLink(r)).searchParams.get('dates').split('/')[0];
+  const esc=t=>t.replace(/[\\;,]/g,'\\$&');
+  const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//VerrouSport//FR','BEGIN:VEVENT','UID:'+r.id+'@verrousport','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+start,'DURATION:PT15M','RRULE:FREQ=WEEKLY;BYDAY='+r.days.map(i=>BY[i]).join(','),'SUMMARY:'+esc(r.text),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+esc(r.text),'TRIGGER:PT0M','END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');
+  return 'data:text/calendar;charset=utf-8,'+encodeURIComponent(ics);
+}
+function renderRem(){
+  $('remList').replaceChildren(...S.rem.map(r=>el('div',{class:'card'},
+    el('div',{class:'row'},el('span',{class:'count'},r.time),el('div',{class:'grow'},el('strong',{},r.text),el('div',{class:'mute'},daysLabel(r.days)))),
+    el('div',{class:'row'},el('a',{class:'btn primary grow',href:calLink(r),target:'_blank',rel:'noopener'},'Ajouter à l\'agenda'),...(window.claude?[]:[el('a',{class:'btn grow',href:icsLink(r),download:'rappel.ics'},'Calendrier iPhone')]),delBtn(()=>{S.rem=S.rem.filter(y=>y.id!==r.id);save();render()})))));
+}
+$('remForm').onsubmit=e=>{
+  e.preventDefault();
+  const text=$('remText').value.trim(),time=$('remTime').value;
+  if(!text||!time||!remDays.size)return;
+  S.rem.push({id:uid(),text,time,days:[...remDays]});save();$('remText').value='';render();
+};
+
+$('exp').onclick=()=>{const t=JSON.stringify(S);$('backup').value=t;$('backup').select();navigator.clipboard?.writeText(t).then(()=>$('bkMsg').textContent='Copiée.').catch(()=>$('bkMsg').textContent='Copie le texte à la main.')};
+$('imp').onclick=()=>{let d=null;try{d=clean(JSON.parse($('backup').value))}catch(e){}if(d){S=d;save();render();$('bkMsg').textContent='Restaurée.'}else $('bkMsg').textContent='Sauvegarde illisible.'};
+
+function render(){
+  renderToday();renderProg();renderRem();
+  const n=streak();$('streak').textContent=n?`🔥 ${n}`:'';
+}
+let tab='today';
+function show(t){tab=t;for(const b of document.querySelectorAll('nav button')){b.setAttribute('aria-selected',b.dataset.tab===t);$('t-'+b.dataset.tab).hidden=b.dataset.tab!==t}}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+picker($('exDays'),exDays);picker($('remDays'),remDays);
+function start(d){show(d?.tab||'today');render()}
+window.claude?.hot?.snapshot(()=>({tab}));
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
+if(!window.claude&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
