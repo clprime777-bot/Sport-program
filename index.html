@@ -84,17 +84,107 @@ ol{padding-left:20px}li{margin-bottom:6px}
   </form>
 </section>
 
+
+
+<section id="t-notif" hidden>
+  <h2>Alerte si pas fait</h2>
+  <p class="mute">Ton script Google crée une alerte dans Google Agenda seulement si la séance n'est pas validée.</p>
+  <form class="card" id="nForm">
+    <label class="row"><input type="checkbox" id="nOn" style="width:22px;min-height:22px"> <strong>Activer</strong></label>
+    <p><label for="nTime">Heure</label><input id="nTime" type="time" required></p>
+    <p><label for="nMsg">Message</label><input id="nMsg" maxlength="80" required></p>
+    <p><label for="nUrl">Adresse du script (finit par /exec)</label><input id="nUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec"></p>
+    <div class="row"><button class="primary grow" type="submit">Enregistrer</button><button type="button" id="nTest">Tester</button></div>
+    <p class="mute" id="nState" role="status" style="margin-bottom:0"></p>
+  </form>
+  <div class="card">
+    <strong>Installation (une fois, de préférence sur PC)</strong>
+    <ol>
+      <li>Sur <b>script.google.com</b> : Nouveau projet, remplace tout par le code ci-dessous, enregistre.</li>
+      <li>Choisis la fonction <b>installer</b>, Exécuter, et autorise l'accès à l'agenda.</li>
+      <li>Déployer, Nouveau déploiement, <b>Application Web</b>. Exécuter en tant que : <b>Moi</b>. Accès : <b>Tout le monde</b>.</li>
+      <li>Colle l'adresse obtenue ci-dessus (garde-la secrète).</li>
+    </ol>
+    <textarea id="code" readonly aria-label="Code du script">// Verrou Sport : crée une alerte Google Agenda seulement si la séance n'est pas faite.
+const P = PropertiesService.getScriptProperties();
+const paris = (d, f) => Utilities.formatDate(d, 'Europe/Paris', f);
+
+// À exécuter une fois (autorisations + vérification toutes les 5 minutes).
+function installer() {
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('verifier').timeBased().everyMinutes(5).create();
+  CalendarApp.getDefaultCalendar().getName();
+}
+
+// Reçoit les réglages et l'état envoyés par l'appli.
+function doGet(e) {
+  const q = e.parameter;
+  if (q.test) { alerte('Test réussi', 1); return ContentService.createTextOutput('OK'); }
+  if (!q.days &amp;&amp; q.days !== '') return ContentService.createTextOutput('Script en ligne');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const changed = q.time !== P.getProperty('time') || q.msg !== P.getProperty('msg');
+    P.setProperties({ on: q.on, time: q.time, msg: q.msg, days: q.days, done: q.done });
+    const today = paris(new Date(), 'yyyy-MM-dd');
+    if (q.on !== '1' || q.done === today || changed) supprimer();
+    examiner();
+  } finally { lock.releaseLock(); }
+  return ContentService.createTextOutput('OK');
+}
+
+function verifier() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { examiner(); } finally { lock.releaseLock(); }
+}
+
+function examiner() {
+  const now = new Date(), today = paris(now, 'yyyy-MM-dd');
+  if (P.getProperty('on') !== '1' || P.getProperty('done') === today) return;
+  if (P.getProperty('eventDay') === today) return;
+  const day = Number(paris(now, 'u')) % 7; // 0 = dimanche
+  if (!String(P.getProperty('days')).split(',').includes(String(day))) return;
+  const min = t => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
+  const wait = min(P.getProperty('time')) - min(paris(now, 'HH:mm'));
+  if (wait > 30) return; // trop tôt
+  const event = alerte(P.getProperty('msg'), Math.max(wait, 1));
+  P.setProperties({ eventDay: today, eventId: event.getId() });
+}
+
+// Notification dans "minutes" : événement 5 min plus tard, rappel 5 min avant.
+function alerte(titre, minutes) {
+  const start = new Date(Date.now() + (minutes + 5) * 60000);
+  const event = CalendarApp.getDefaultCalendar().createEvent(titre, start, new Date(start.getTime() + 900000));
+  event.removeAllReminders();
+  event.addPopupReminder(5);
+  return event;
+}
+
+function supprimer() {
+  const id = P.getProperty('eventId');
+  if (id &amp;&amp; P.getProperty('eventDay') === paris(new Date(), 'yyyy-MM-dd')) {
+    const event = CalendarApp.getDefaultCalendar().getEventById(id);
+    if (event) event.deleteEvent();
+  }
+  P.deleteProperty('eventId');
+  P.deleteProperty('eventDay');
+}
+</textarea>
+    <button type="button" id="nCopy" style="width:100%">Copier le code</button>
+  </div>
+</section>
 </main>
 
 <nav role="tablist">
-  <button data-tab="today">Aujourd'hui</button><button data-tab="prog">Programme</button><button data-tab="rem">Rappels</button>
+  <button data-tab="today">Aujourd'hui</button><button data-tab="prog">Programme</button><button data-tab="rem">Rappels</button><button data-tab="notif">Alerte</button>
 </nav>
 
 <script>
 const KEY='verrouSport.v1', ALL=[1,2,3,4,5,6,0], L=['D','L','M','M','J','V','S'], NAMES=['dim','lun','mar','mer','jeu','ven','sam'], BY=['SU','MO','TU','WE','TH','FR','SA'];
 const $=id=>document.getElementById(id);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const fresh=()=>({ex:[{id:'a',name:'Pompes',target:40,unit:'reps',days:[...ALL]},{id:'b',name:'Abdos',target:40,unit:'reps',days:[...ALL]}],log:{},rem:[]});
+const fresh=()=>({ex:[{id:'a',name:'Pompes',target:40,unit:'reps',days:[...ALL]},{id:'b',name:'Abdos',target:40,unit:'reps',days:[...ALL]}],log:{},rem:[],gcal:{on:false,time:'19:00',msg:'Programme pas fait',url:''}});
 function clean(d){const f=fresh();if(!d||!Array.isArray(d.ex))return null;return Object.assign(f,d)}
 let S=fresh();
 try{S=clean(JSON.parse(localStorage.getItem(KEY)))||S}catch(e){}
@@ -113,12 +203,36 @@ function streak(){
   return n;
 }
 
+/* alerte Google Agenda : l'état est envoyé au script de l'utilisateur */
+const scriptUrl=()=>/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.gcal.url)?S.gcal.url:'';
+async function call(params){
+  const r=await fetch(scriptUrl()+'?'+new URLSearchParams(params));
+  if((await r.text())!=='OK')throw new Error('réponse inattendue');
+}
+let queue=Promise.resolve(),nStatus='';
+function sync(){
+  if(!scriptUrl()){renderNotif();return}
+  queue=queue.then(()=>{
+    const g=S.gcal,d=new Date(),days=[0,1,2,3,4,5,6].filter(i=>S.ex.some(x=>x.days.includes(i)));
+    return call({on:g.on?'1':'0',time:g.time,msg:g.msg,days:days.join(','),done:planned(d).length&&complete(d)?key(d):''});
+  }).then(()=>{nStatus='ok'},()=>{nStatus='err'}).then(renderNotif);
+}
+function renderNotif(){
+  $('nState').textContent=window.claude?'Fonctionne seulement sur la version GitHub : Claude bloque l\'envoi.'
+    :!S.gcal.url?'Pas encore relié à ton script.'
+    :!scriptUrl()?'Adresse invalide : elle doit commencer par https://script.google.com et finir par /exec.'
+    :nStatus==='err'?'Le script ne répond pas : vérifie la connexion et l\'accès « Tout le monde ».'
+    :nStatus!=='ok'?''
+    :S.gcal.on?'Script à jour : alerte à '+S.gcal.time+' si la séance n\'est pas faite.':'Script à jour : alerte désactivée.';
+}
+function fillNotif(){$('nOn').checked=S.gcal.on;$('nTime').value=S.gcal.time;$('nMsg').value=S.gcal.msg;$('nUrl').value=S.gcal.url;renderNotif()}
+
 function setVal(x,v){
   const d=new Date(),k=key(d);
   S.log[k]=S.log[k]||{v:{}};
   S.log[k].v[x.id]=Math.max(0,Math.round(v*100)/100);
   S.log[k].ok=planned(d).length>0&&complete(d);
-  save();render();
+  save();render();sync();
 }
 
 function renderToday(){
@@ -154,7 +268,7 @@ function renderProg(){
   $('progList').replaceChildren(...S.ex.map(x=>el('div',{class:'card row'},
     el('div',{class:'grow'},el('strong',{},`${x.name} : ${x.target} ${x.unit}`),el('div',{class:'mute'},daysLabel(x.days))),
     el('button',{type:'button',onclick:()=>{editing=x.id;exDays=new Set(x.days);$('exName').value=x.name;$('exTarget').value=x.target;$('exUnit').value=x.unit;$('exTitle').textContent='Modifier';$('exCancel').hidden=false;picker($('exDays'),exDays);$('exForm').scrollIntoView()}},'Modifier'),
-    delBtn(()=>{S.ex=S.ex.filter(y=>y.id!==x.id);refreshOk();save();resetEx();render()}))));
+    delBtn(()=>{S.ex=S.ex.filter(y=>y.id!==x.id);refreshOk();save();resetEx();render();sync()}))));
 }
 $('exForm').onsubmit=e=>{
   e.preventDefault();
@@ -162,7 +276,7 @@ $('exForm').onsubmit=e=>{
   if(!name||!(target>0)||!exDays.size)return;
   const x={id:editing||uid(),name,target,unit:$('exUnit').value,days:[...exDays]};
   const i=S.ex.findIndex(y=>y.id===x.id);i<0?S.ex.push(x):S.ex[i]=x;
-  refreshOk();save();resetEx();render();
+  refreshOk();save();resetEx();render();sync();
 };
 $('exCancel').onclick=resetEx;
 
@@ -193,7 +307,20 @@ $('remForm').onsubmit=e=>{
 };
 
 $('exp').onclick=()=>{const t=JSON.stringify(S);$('backup').value=t;$('backup').select();navigator.clipboard?.writeText(t).then(()=>$('bkMsg').textContent='Copiée.').catch(()=>$('bkMsg').textContent='Copie le texte à la main.')};
-$('imp').onclick=()=>{let d=null;try{d=clean(JSON.parse($('backup').value))}catch(e){}if(d){S=d;save();render();$('bkMsg').textContent='Restaurée.'}else $('bkMsg').textContent='Sauvegarde illisible.'};
+$('imp').onclick=()=>{let d=null;try{d=clean(JSON.parse($('backup').value))}catch(e){}if(d){S=d;save();render();fillNotif();sync();$('bkMsg').textContent='Restaurée.'}else $('bkMsg').textContent='Sauvegarde illisible.'};
+
+$('nForm').onsubmit=e=>{
+  e.preventDefault();
+  S.gcal={on:$('nOn').checked,time:$('nTime').value,msg:$('nMsg').value.trim()||'Programme pas fait',url:$('nUrl').value.trim()};
+  save();nStatus='';$('nState').textContent='Envoi…';sync();
+};
+$('nCopy').onclick=()=>navigator.clipboard?.writeText($('code').value).then(()=>$('nCopy').textContent='Code copié').catch(()=>$('code').select());
+$('nTest').onclick=()=>{
+  S.gcal.url=$('nUrl').value.trim();save();
+  if(!scriptUrl()){renderNotif();return}
+  $('nState').textContent='Envoi…';
+  call({test:1}).then(()=>$('nState').textContent='Test créé : notification Google Agenda dans environ 1 minute.').catch(()=>{nStatus='err';renderNotif()});
+};
 
 function render(){
   renderToday();renderProg();renderRem();
@@ -202,9 +329,10 @@ function render(){
 let tab='today';
 function show(t){tab=t;for(const b of document.querySelectorAll('nav button')){b.setAttribute('aria-selected',b.dataset.tab===t);$('t-'+b.dataset.tab).hidden=b.dataset.tab!==t}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();sync()}});
+window.addEventListener('online',sync);
 picker($('exDays'),exDays);picker($('remDays'),remDays);
-function start(d){show(d?.tab||'today');render()}
+function start(d){show(d?.tab||'today');render();fillNotif();sync()}
 window.claude?.hot?.snapshot(()=>({tab}));
 window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data);
 if(!window.claude&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
