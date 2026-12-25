@@ -119,18 +119,20 @@ function installer() {
 // Reçoit les réglages et l'état envoyés par l'appli.
 function doGet(e) {
   const q = e.parameter;
-  if (q.test) { alerte('Test réussi', 1); return ContentService.createTextOutput('OK'); }
-  if (!q.days &amp;&amp; q.days !== '') return ContentService.createTextOutput('Script en ligne');
+  const reply = t => ContentService.createTextOutput(t);
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
   try {
+    if (q.test) { alerte('Test réussi', 1); return reply('OK'); }
+    if (q.days === undefined) return reply('Script en ligne');
+    lock.waitLock(20000);
     const changed = q.time !== P.getProperty('time') || q.msg !== P.getProperty('msg');
     P.setProperties({ on: q.on, time: q.time, msg: q.msg, days: q.days, done: q.done });
     const today = paris(new Date(), 'yyyy-MM-dd');
     if (q.on !== '1' || q.done === today || changed) supprimer();
-    examiner();
+    return reply('OK:' + examiner());
+  } catch (err) {
+    return reply('ERREUR: ' + err.message);
   } finally { lock.releaseLock(); }
-  return ContentService.createTextOutput('OK');
 }
 
 function verifier() {
@@ -139,17 +141,20 @@ function verifier() {
   try { examiner(); } finally { lock.releaseLock(); }
 }
 
+// Renvoie ce qui a été décidé, pour l'afficher dans l'appli.
 function examiner() {
   const now = new Date(), today = paris(now, 'yyyy-MM-dd');
-  if (P.getProperty('on') !== '1' || P.getProperty('done') === today) return;
-  if (P.getProperty('eventDay') === today) return;
+  if (P.getProperty('on') !== '1') return 'off';
+  if (P.getProperty('done') === today) return 'fait';
+  if (P.getProperty('eventDay') === today) return 'creee';
   const day = Number(paris(now, 'u')) % 7; // 0 = dimanche
-  if (!String(P.getProperty('days')).split(',').includes(String(day))) return;
+  if (!String(P.getProperty('days')).split(',').includes(String(day))) return 'repos';
   const min = t => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
   const wait = min(P.getProperty('time')) - min(paris(now, 'HH:mm'));
-  if (wait > 30) return; // trop tôt
+  if (wait > 30) return 'tot';
   const event = alerte(P.getProperty('msg'), Math.max(wait, 1));
   P.setProperties({ eventDay: today, eventId: event.getId() });
+  return 'creee';
 }
 
 // Notification dans "minutes" : événement 5 min plus tard, rappel 5 min avant.
@@ -164,8 +169,10 @@ function alerte(titre, minutes) {
 function supprimer() {
   const id = P.getProperty('eventId');
   if (id &amp;&amp; P.getProperty('eventDay') === paris(new Date(), 'yyyy-MM-dd')) {
-    const event = CalendarApp.getDefaultCalendar().getEventById(id);
-    if (event) event.deleteEvent();
+    try {
+      const event = CalendarApp.getDefaultCalendar().getEventById(id);
+      if (event) event.deleteEvent();
+    } catch (err) { console.log('Événement déjà supprimé : ' + err.message); }
   }
   P.deleteProperty('eventId');
   P.deleteProperty('eventDay');
@@ -206,24 +213,34 @@ function streak(){
 /* alerte Google Agenda : l'état est envoyé au script de l'utilisateur */
 const scriptUrl=()=>/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.gcal.url)?S.gcal.url:'';
 async function call(params){
-  const r=await fetch(scriptUrl()+'?'+new URLSearchParams(params));
-  if((await r.text())!=='OK')throw new Error('réponse inattendue');
+  let error;
+  for(let i=0;i<3;i++){
+    if(i)await new Promise(r=>setTimeout(r,2000*i));
+    try{
+      const r=await fetch(scriptUrl()+'?'+new URLSearchParams(params),{cache:'no-store'});
+      const t=await r.text();
+      if(t.startsWith('OK'))return t.slice(3);
+      error=t.startsWith('ERREUR')?t:'réponse inattendue du script (version non redéployée ?)';
+    }catch(e){error='le script est injoignable (réseau ou accès)'}
+    if(params.test)break; /* un test répété créerait plusieurs événements */
+  }
+  throw new Error(error);
 }
-let queue=Promise.resolve(),nStatus='';
+let queue=Promise.resolve(),nStatus='',nInfo='',nError='';
 function sync(){
   if(!scriptUrl()){renderNotif();return}
   queue=queue.then(()=>{
     const g=S.gcal,d=new Date(),days=[0,1,2,3,4,5,6].filter(i=>S.ex.some(x=>x.days.includes(i)));
     return call({on:g.on?'1':'0',time:g.time,msg:g.msg,days:days.join(','),done:planned(d).length&&complete(d)?key(d):''});
-  }).then(()=>{nStatus='ok'},()=>{nStatus='err'}).then(renderNotif);
+  }).then(info=>{nStatus='ok';nInfo=info},e=>{nStatus='err';nError=e.message}).then(renderNotif);
 }
 function renderNotif(){
   $('nState').textContent=window.claude?'Fonctionne seulement sur la version GitHub : Claude bloque l\'envoi.'
     :!S.gcal.url?'Pas encore relié à ton script.'
     :!scriptUrl()?'Adresse invalide : elle doit commencer par https://script.google.com et finir par /exec.'
-    :nStatus==='err'?'Le script ne répond pas : vérifie la connexion et l\'accès « Tout le monde ».'
+    :nStatus==='err'?'Échec après 3 essais : '+nError
     :nStatus!=='ok'?''
-    :S.gcal.on?'Script à jour : alerte à '+S.gcal.time+' si la séance n\'est pas faite.':'Script à jour : alerte désactivée.';
+    :'Script à jour. '+({off:'Alerte désactivée.',fait:'Séance validée : pas d\'alerte aujourd\'hui.',repos:'Jour de repos : pas d\'alerte.',tot:'Événement créé 30 min avant '+S.gcal.time+'.',creee:'Événement du jour créé dans Google Agenda.'}[nInfo]||'');
 }
 function fillNotif(){$('nOn').checked=S.gcal.on;$('nTime').value=S.gcal.time;$('nMsg').value=S.gcal.msg;$('nUrl').value=S.gcal.url;renderNotif()}
 
@@ -319,7 +336,7 @@ $('nTest').onclick=()=>{
   S.gcal.url=$('nUrl').value.trim();save();
   if(!scriptUrl()){renderNotif();return}
   $('nState').textContent='Envoi…';
-  call({test:1}).then(()=>$('nState').textContent='Test créé : notification Google Agenda dans environ 1 minute.').catch(()=>{nStatus='err';renderNotif()});
+  call({test:1}).then(()=>$('nState').textContent='Test créé : notification Google Agenda dans environ 1 minute.').catch(e=>{nStatus='err';nError=e.message;renderNotif()});
 };
 
 function render(){
