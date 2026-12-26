@@ -88,7 +88,7 @@ ol{padding-left:20px}li{margin-bottom:6px}
 
 <section id="t-notif" hidden>
   <h2>Alerte si pas fait</h2>
-  <p class="mute">Ton script Google crée une alerte dans Google Agenda seulement si la séance n'est pas validée.</p>
+  <p class="mute">Ton script Google t'envoie un e-mail seulement si la séance n'est pas validée.</p>
   <form class="card" id="nForm">
     <label class="row"><input type="checkbox" id="nOn" style="width:22px;min-height:22px"> <strong>Activer</strong></label>
     <p><label for="nTime">Heure</label><input id="nTime" type="time" required></p>
@@ -101,11 +101,12 @@ ol{padding-left:20px}li{margin-bottom:6px}
     <strong>Installation (une fois, de préférence sur PC)</strong>
     <ol>
       <li>Sur <b>script.google.com</b> : Nouveau projet, remplace tout par le code ci-dessous, enregistre.</li>
-      <li>Choisis la fonction <b>installer</b>, Exécuter, et autorise l'accès à l'agenda.</li>
+      <li>Choisis la fonction <b>installer</b>, Exécuter, et autorise l'envoi d'e-mails. Remplace d'abord TON_ADRESSE dans le code.</li>
       <li>Déployer, Nouveau déploiement, <b>Application Web</b>. Exécuter en tant que : <b>Moi</b>. Accès : <b>Tout le monde</b>.</li>
       <li>Colle l'adresse obtenue ci-dessus (garde-la secrète).</li>
     </ol>
-    <textarea id="code" readonly aria-label="Code du script">// Verrou Sport : crée une alerte Google Agenda seulement si la séance n'est pas faite.
+    <textarea id="code" readonly aria-label="Code du script">// Verrou Sport : envoie un e-mail seulement si la séance n'est pas faite.
+const MAIL = 'TON_ADRESSE@icloud.com'; // à remplacer : autre adresse que ce compte Google
 const P = PropertiesService.getScriptProperties();
 const paris = (d, f) => Utilities.formatDate(d, 'Europe/Paris', f);
 
@@ -113,7 +114,6 @@ const paris = (d, f) => Utilities.formatDate(d, 'Europe/Paris', f);
 function installer() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('verifier').timeBased().everyMinutes(5).create();
-  CalendarApp.getDefaultCalendar().getName();
 }
 
 // Reçoit les réglages et l'état envoyés par l'appli.
@@ -122,13 +122,13 @@ function doGet(e) {
   const reply = t => ContentService.createTextOutput(t);
   const lock = LockService.getScriptLock();
   try {
-    if (q.test) { alerte('Test réussi', 1); return reply('OK'); }
+    if (q.test) { envoyer('Test réussi'); return reply('OK'); }
     if (q.days === undefined) return reply('Script en ligne');
     lock.waitLock(20000);
     const changed = q.time !== P.getProperty('time') || q.msg !== P.getProperty('msg');
     P.setProperties({ on: q.on, time: q.time, msg: q.msg, days: q.days, done: q.done });
     const today = paris(new Date(), 'yyyy-MM-dd');
-    if (q.on !== '1' || q.done === today || changed) supprimer();
+    if (q.on !== '1' || q.done === today || changed) oublier();
     return reply('OK:' + examiner());
   } catch (err) {
     return reply('ERREUR: ' + err.message);
@@ -151,30 +151,19 @@ function examiner() {
   if (!String(P.getProperty('days')).split(',').includes(String(day))) return 'repos';
   const min = t => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
   const wait = min(P.getProperty('time')) - min(paris(now, 'HH:mm'));
-  if (wait > 30) return 'tot';
-  const event = alerte(P.getProperty('msg'), Math.max(wait, 1));
-  P.setProperties({ eventDay: today, eventId: event.getId() });
+  if (wait > 0) return 'tot';
+  envoyer(P.getProperty('msg'));
+  P.setProperties({ eventDay: today });
   return 'creee';
 }
 
-// Notification dans "minutes" : événement 5 min plus tard, rappel 5 min avant.
-function alerte(titre, minutes) {
-  const start = new Date(Date.now() + (minutes + 5) * 60000);
-  const event = CalendarApp.getDefaultCalendar().createEvent(titre, start, new Date(start.getTime() + 900000));
-  event.removeAllReminders();
-  event.addPopupReminder(5);
-  return event;
+function envoyer(titre) {
+  if (MAIL.startsWith('TON_')) throw new Error('remplace TON_ADRESSE dans le script');
+  MailApp.sendEmail(MAIL, titre, "Ta séance du jour n'est pas validée dans Verrou Sport.");
 }
 
-function supprimer() {
-  const id = P.getProperty('eventId');
-  if (id &amp;&amp; P.getProperty('eventDay') === paris(new Date(), 'yyyy-MM-dd')) {
-    try {
-      const event = CalendarApp.getDefaultCalendar().getEventById(id);
-      if (event) event.deleteEvent();
-    } catch (err) { console.log('Événement déjà supprimé : ' + err.message); }
-  }
-  P.deleteProperty('eventId');
+// Autorise un nouvel envoi aujourd'hui (réglage changé ou séance validée).
+function oublier() {
   P.deleteProperty('eventDay');
 }
 </textarea>
@@ -240,7 +229,7 @@ function renderNotif(){
     :!scriptUrl()?'Adresse invalide : elle doit commencer par https://script.google.com et finir par /exec.'
     :nStatus==='err'?'Échec après 3 essais : '+nError
     :nStatus!=='ok'?''
-    :'Script à jour. '+({off:'Alerte désactivée.',fait:'Séance validée : pas d\'alerte aujourd\'hui.',repos:'Jour de repos : pas d\'alerte.',tot:'Événement créé 30 min avant '+S.gcal.time+'.',creee:'Événement du jour créé dans Google Agenda.'}[nInfo]||'');
+    :'Script à jour. '+({off:'Alerte désactivée.',fait:'Séance validée : pas d\'alerte aujourd\'hui.',repos:'Jour de repos : pas d\'alerte.',tot:'E-mail à '+S.gcal.time+' si la séance n\'est pas faite.',creee:'E-mail du jour envoyé.'}[nInfo]||'');
 }
 function fillNotif(){$('nOn').checked=S.gcal.on;$('nTime').value=S.gcal.time;$('nMsg').value=S.gcal.msg;$('nUrl').value=S.gcal.url;renderNotif()}
 
@@ -336,7 +325,7 @@ $('nTest').onclick=()=>{
   S.gcal.url=$('nUrl').value.trim();save();
   if(!scriptUrl()){renderNotif();return}
   $('nState').textContent='Envoi…';
-  call({test:1}).then(()=>$('nState').textContent='Test créé : notification Google Agenda dans environ 1 minute.').catch(e=>{nStatus='err';nError=e.message;renderNotif()});
+  call({test:1}).then(()=>$('nState').textContent='E-mail de test envoyé.').catch(e=>{nStatus='err';nError=e.message;renderNotif()});
 };
 
 function render(){
