@@ -87,8 +87,8 @@ ol{padding-left:20px}li{margin-bottom:6px}
 
 
 <section id="t-notif" hidden>
-  <h2>Alerte si pas fait</h2>
-  <p class="mute">Ton script Google t'envoie un e-mail seulement si la séance n'est pas validée.</p>
+  <h2>Synchro et alerte</h2>
+  <p class="mute">Ton script Google synchronise tes appareils (colle la même adresse sur chacun) et t'envoie un e-mail si la séance n'est pas validée.</p>
   <form class="card" id="nForm">
     <label class="row"><input type="checkbox" id="nOn" style="width:22px;min-height:22px"> <strong>Activer</strong></label>
     <p><label for="nTime">Heure</label><input id="nTime" type="time" required></p>
@@ -116,23 +116,51 @@ function installer() {
   ScriptApp.newTrigger('verifier').timeBased().everyMinutes(5).create();
 }
 
-// Reçoit les réglages et l'état envoyés par l'appli.
+// Test d'envoi.
 function doGet(e) {
-  const q = e.parameter;
-  const reply = t => ContentService.createTextOutput(t);
+  try {
+    if (e.parameter.test) { envoyer('Test réussi'); return reply('OK'); }
+    return reply('Script en ligne');
+  } catch (err) { return reply('ERREUR: ' + err.message); }
+}
+
+// Synchronisation : reçoit les données d'un appareil, fusionne, enregistre, renvoie.
+function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
-    if (q.test) { envoyer('Test réussi'); return reply('OK'); }
-    if (q.days === undefined) return reply('Script en ligne');
     lock.waitLock(20000);
-    const changed = q.time !== P.getProperty('time') || q.msg !== P.getProperty('msg');
-    P.setProperties({ on: q.on, time: q.time, msg: q.msg, days: q.days, done: q.done });
-    const today = paris(new Date(), 'yyyy-MM-dd');
-    if (q.on !== '1' || q.done === today || changed) oublier();
-    return reply('OK:' + examiner());
+    const all = P.getProperties();
+    const stored = all.state ? JSON.parse(all.state) : {};
+    stored.log = {};
+    Object.keys(all).filter(k => k.startsWith('log:')).forEach(k => stored.log[k.slice(4)] = JSON.parse(all[k]));
+    const data = merge(JSON.parse(e.postData.contents), stored);
+    const changes = {};
+    changes.state = JSON.stringify(Object.assign({}, data, { log: undefined }));
+    Object.keys(data.log).forEach(day => {
+      const json = JSON.stringify(data.log[day]);
+      if (all['log:' + day] !== json) changes['log:' + day] = json;
+    });
+    P.setProperties(changes);
+    return reply(JSON.stringify({ info: regler(data), data: data }));
   } catch (err) {
     return reply('ERREUR: ' + err.message);
   } finally { lock.releaseLock(); }
+}
+
+function reply(text) { return ContentService.createTextOutput(text); }
+
+// Met l'alerte à jour à partir des données fusionnées.
+function regler(data) {
+  const g = data.gcal || { on: false, time: '19:00', msg: 'Programme pas fait' };
+  const now = new Date(), today = paris(now, 'yyyy-MM-dd'), week = Number(paris(now, 'u')) % 7;
+  const todo = data.ex.filter(x => x.days.includes(week));
+  const values = (data.log[today] || {}).v || {};
+  const done = todo.length > 0 &amp;&amp; todo.every(x => (values[x.id] || 0) >= x.target);
+  const changed = g.time !== P.getProperty('time') || g.msg !== P.getProperty('msg');
+  const days = [0, 1, 2, 3, 4, 5, 6].filter(d => data.ex.some(x => x.days.includes(d)));
+  P.setProperties({ on: g.on ? '1' : '0', time: g.time, msg: g.msg, days: days.join(','), done: done ? today : '' });
+  if (!g.on || done || changed) oublier();
+  return examiner();
 }
 
 function verifier() {
@@ -166,6 +194,36 @@ function envoyer(titre) {
 function oublier() {
   P.deleteProperty('eventDay');
 }
+
+// Fusionne deux copies des données : la modification la plus récente gagne.
+function merge(a, b) {
+  const out = { log: {} };
+  [['ex', 'exT'], ['rem', 'remT'], ['gcal', 'gcalT']].forEach(([k, t]) => {
+    const useB = b[k] !== undefined &amp;&amp; (a[k] === undefined || (b[t] || 0) >= (a[t] || 0));
+    out[k] = useB ? b[k] : a[k];
+    out[t] = (useB ? b[t] : a[t]) || 0;
+  });
+  const al = a.log || {}, bl = b.log || {};
+  Object.keys(Object.assign({}, al, bl)).forEach(day => {
+    const x = al[day], y = bl[day];
+    if (!x || !y) { out.log[day] = x || y; return; }
+    const r = { v: {}, t: {}, ok: !!(x.ok || y.ok) };
+    let differs = false;
+    Object.keys(Object.assign({}, x.v, y.v)).forEach(id => {
+      const xt = (x.t || {})[id] || 0, yt = (y.t || {})[id] || 0, xv = x.v[id] || 0, yv = y.v[id] || 0;
+      if (xv !== yv) differs = true;
+      r.v[id] = xt > yt ? xv : yt > xt ? yv : Math.max(xv, yv);
+      r.t[id] = Math.max(xt, yt);
+    });
+    if (differs) {
+      const week = new Date(day + 'T12:00:00').getDay();
+      const todo = (out.ex || []).filter(e => e.days.includes(week));
+      r.ok = todo.length > 0 &amp;&amp; todo.every(e => (r.v[e.id] || 0) >= e.target);
+    }
+    out.log[day] = r;
+  });
+  return out;
+}
 </textarea>
     <button type="button" id="nCopy" style="width:100%">Copier le code</button>
   </div>
@@ -173,7 +231,7 @@ function oublier() {
 </main>
 
 <nav role="tablist">
-  <button data-tab="today">Aujourd'hui</button><button data-tab="prog">Programme</button><button data-tab="rem">Rappels</button><button data-tab="notif">Alerte</button>
+  <button data-tab="today">Aujourd'hui</button><button data-tab="prog">Programme</button><button data-tab="rem">Rappels</button><button data-tab="notif">Google</button>
 </nav>
 
 <script>
@@ -185,6 +243,38 @@ function clean(d){const f=fresh();if(!d||!Array.isArray(d.ex))return null;return
 let S=fresh();
 try{S=clean(JSON.parse(localStorage.getItem(KEY)))||S}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+{const f=fresh(),diff=k=>JSON.stringify(S[k])!==JSON.stringify(f[k]);
+ if(!S.exT&&diff('ex'))S.exT=1;if(!S.remT&&diff('rem'))S.remT=1;
+ if(!S.gcalT&&(S.gcal.on||S.gcal.time!==f.gcal.time||S.gcal.msg!==f.gcal.msg))S.gcalT=1}
+// Fusionne deux copies des données : la modification la plus récente gagne.
+function merge(a, b) {
+  const out = { log: {} };
+  [['ex', 'exT'], ['rem', 'remT'], ['gcal', 'gcalT']].forEach(([k, t]) => {
+    const useB = b[k] !== undefined && (a[k] === undefined || (b[t] || 0) >= (a[t] || 0));
+    out[k] = useB ? b[k] : a[k];
+    out[t] = (useB ? b[t] : a[t]) || 0;
+  });
+  const al = a.log || {}, bl = b.log || {};
+  Object.keys(Object.assign({}, al, bl)).forEach(day => {
+    const x = al[day], y = bl[day];
+    if (!x || !y) { out.log[day] = x || y; return; }
+    const r = { v: {}, t: {}, ok: !!(x.ok || y.ok) };
+    let differs = false;
+    Object.keys(Object.assign({}, x.v, y.v)).forEach(id => {
+      const xt = (x.t || {})[id] || 0, yt = (y.t || {})[id] || 0, xv = x.v[id] || 0, yv = y.v[id] || 0;
+      if (xv !== yv) differs = true;
+      r.v[id] = xt > yt ? xv : yt > xt ? yv : Math.max(xv, yv);
+      r.t[id] = Math.max(xt, yt);
+    });
+    if (differs) {
+      const week = new Date(day + 'T12:00:00').getDay();
+      const todo = (out.ex || []).filter(e => e.days.includes(week));
+      r.ok = todo.length > 0 && todo.every(e => (r.v[e.id] || 0) >= e.target);
+    }
+    out.log[day] = r;
+  });
+  return out;
+}
 const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const planned=d=>S.ex.filter(x=>x.days.includes(d.getDay()));
 const val=(k,id)=>(S.log[k]&&S.log[k].v[id])||0;
@@ -199,29 +289,38 @@ function streak(){
   return n;
 }
 
-/* alerte Google Agenda : l'état est envoyé au script de l'utilisateur */
+/* synchro et alerte : tout passe par le script Google de l'utilisateur */
 const scriptUrl=()=>/^https:\/\/script\.google\.com\/.+\/exec$/.test(S.gcal.url)?S.gcal.url:'';
-async function call(params){
+const shared=()=>({ex:S.ex,exT:S.exT||0,rem:S.rem,remT:S.remT||0,gcal:{on:S.gcal.on,time:S.gcal.time,msg:S.gcal.msg},gcalT:S.gcalT||0,log:S.log});
+async function call(query,body){
   let error;
   for(let i=0;i<3;i++){
     if(i)await new Promise(r=>setTimeout(r,2000*i));
     try{
-      const r=await fetch(scriptUrl()+'?'+new URLSearchParams(params),{cache:'no-store'});
+      const r=await fetch(scriptUrl()+query,body?{method:'POST',body,cache:'no-store'}:{cache:'no-store'});
       const t=await r.text();
-      if(t.startsWith('OK'))return t.slice(3);
+      if(t==='OK'||t.startsWith('{'))return t;
       error=t.startsWith('ERREUR')?t:'réponse inattendue du script (version non redéployée ?)';
     }catch(e){error='le script est injoignable (réseau ou accès)'}
-    if(params.test)break; /* un test répété créerait plusieurs événements */
+    if(!body)break; /* un test répété enverrait plusieurs e-mails */
   }
   throw new Error(error);
 }
 let queue=Promise.resolve(),nStatus='',nInfo='',nError='';
+function apply(data){
+  const before=JSON.stringify(shared()),gcalBefore=JSON.stringify(S.gcal),url=S.gcal.url;
+  const m=merge(shared(),data);
+  Object.assign(S,m,{gcal:Object.assign({},m.gcal,{url})});
+  save();
+  if(JSON.stringify(shared())!==before)render();
+  if(JSON.stringify(S.gcal)!==gcalBefore)fillNotif();
+}
 function sync(){
   if(!scriptUrl()){renderNotif();return}
-  queue=queue.then(()=>{
-    const g=S.gcal,d=new Date(),days=[0,1,2,3,4,5,6].filter(i=>S.ex.some(x=>x.days.includes(i)));
-    return call({on:g.on?'1':'0',time:g.time,msg:g.msg,days:days.join(','),done:planned(d).length&&complete(d)?key(d):''});
-  }).then(info=>{nStatus='ok';nInfo=info},e=>{nStatus='err';nError=e.message}).then(renderNotif);
+  queue=queue.then(async()=>{
+    const res=JSON.parse(await call('',JSON.stringify(shared())));
+    apply(res.data);nStatus='ok';nInfo=res.info;
+  }).catch(e=>{nStatus='err';nError=e.message}).then(renderNotif);
 }
 function renderNotif(){
   $('nState').textContent=window.claude?'Fonctionne seulement sur la version GitHub : Claude bloque l\'envoi.'
@@ -229,13 +328,14 @@ function renderNotif(){
     :!scriptUrl()?'Adresse invalide : elle doit commencer par https://script.google.com et finir par /exec.'
     :nStatus==='err'?'Échec après 3 essais : '+nError
     :nStatus!=='ok'?''
-    :'Script à jour. '+({off:'Alerte désactivée.',fait:'Séance validée : pas d\'alerte aujourd\'hui.',repos:'Jour de repos : pas d\'alerte.',tot:'E-mail à '+S.gcal.time+' si la séance n\'est pas faite.',creee:'E-mail du jour envoyé.'}[nInfo]||'');
+    :'Synchronisé à '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+'. '+({off:'Alerte désactivée.',fait:'Séance validée : pas d\'alerte aujourd\'hui.',repos:'Jour de repos : pas d\'alerte.',tot:'E-mail à '+S.gcal.time+' si la séance n\'est pas faite.',creee:'E-mail du jour envoyé.'}[nInfo]||'');
 }
 function fillNotif(){$('nOn').checked=S.gcal.on;$('nTime').value=S.gcal.time;$('nMsg').value=S.gcal.msg;$('nUrl').value=S.gcal.url;renderNotif()}
 
 function setVal(x,v){
   const d=new Date(),k=key(d);
   S.log[k]=S.log[k]||{v:{}};
+  S.log[k].t=S.log[k].t||{};S.log[k].t[x.id]=Date.now();
   S.log[k].v[x.id]=Math.max(0,Math.round(v*100)/100);
   S.log[k].ok=planned(d).length>0&&complete(d);
   save();render();sync();
@@ -274,14 +374,14 @@ function renderProg(){
   $('progList').replaceChildren(...S.ex.map(x=>el('div',{class:'card row'},
     el('div',{class:'grow'},el('strong',{},`${x.name} : ${x.target} ${x.unit}`),el('div',{class:'mute'},daysLabel(x.days))),
     el('button',{type:'button',onclick:()=>{editing=x.id;exDays=new Set(x.days);$('exName').value=x.name;$('exTarget').value=x.target;$('exUnit').value=x.unit;$('exTitle').textContent='Modifier';$('exCancel').hidden=false;picker($('exDays'),exDays);$('exForm').scrollIntoView()}},'Modifier'),
-    delBtn(()=>{S.ex=S.ex.filter(y=>y.id!==x.id);refreshOk();save();resetEx();render();sync()}))));
+    delBtn(()=>{S.ex=S.ex.filter(y=>y.id!==x.id);S.exT=Date.now();refreshOk();save();resetEx();render();sync()}))));
 }
 $('exForm').onsubmit=e=>{
   e.preventDefault();
   const name=$('exName').value.trim(),target=parseFloat($('exTarget').value);
   if(!name||!(target>0)||!exDays.size)return;
   const x={id:editing||uid(),name,target,unit:$('exUnit').value,days:[...exDays]};
-  const i=S.ex.findIndex(y=>y.id===x.id);i<0?S.ex.push(x):S.ex[i]=x;
+  const i=S.ex.findIndex(y=>y.id===x.id);i<0?S.ex.push(x):S.ex[i]=x;S.exT=Date.now();
   refreshOk();save();resetEx();render();sync();
 };
 $('exCancel').onclick=resetEx;
@@ -303,21 +403,23 @@ function icsLink(r){
 function renderRem(){
   $('remList').replaceChildren(...S.rem.map(r=>el('div',{class:'card'},
     el('div',{class:'row'},el('span',{class:'count'},r.time),el('div',{class:'grow'},el('strong',{},r.text),el('div',{class:'mute'},daysLabel(r.days)))),
-    el('div',{class:'row'},el('a',{class:'btn primary grow',href:calLink(r),target:'_blank',rel:'noopener'},'Ajouter à l\'agenda'),...(window.claude?[]:[el('a',{class:'btn grow',href:icsLink(r),download:'rappel.ics'},'Calendrier iPhone')]),delBtn(()=>{S.rem=S.rem.filter(y=>y.id!==r.id);save();render()})))));
+    el('div',{class:'row'},el('a',{class:'btn primary grow',href:calLink(r),target:'_blank',rel:'noopener'},'Ajouter à l\'agenda'),...(window.claude?[]:[el('a',{class:'btn grow',href:icsLink(r),download:'rappel.ics'},'Calendrier iPhone')]),delBtn(()=>{S.rem=S.rem.filter(y=>y.id!==r.id);S.remT=Date.now();save();render();sync()})))));
 }
 $('remForm').onsubmit=e=>{
   e.preventDefault();
   const text=$('remText').value.trim(),time=$('remTime').value;
   if(!text||!time||!remDays.size)return;
-  S.rem.push({id:uid(),text,time,days:[...remDays]});save();$('remText').value='';render();
+  S.rem.push({id:uid(),text,time,days:[...remDays]});S.remT=Date.now();save();$('remText').value='';render();sync();
 };
 
 $('exp').onclick=()=>{const t=JSON.stringify(S);$('backup').value=t;$('backup').select();navigator.clipboard?.writeText(t).then(()=>$('bkMsg').textContent='Copiée.').catch(()=>$('bkMsg').textContent='Copie le texte à la main.')};
-$('imp').onclick=()=>{let d=null;try{d=clean(JSON.parse($('backup').value))}catch(e){}if(d){S=d;save();render();fillNotif();sync();$('bkMsg').textContent='Restaurée.'}else $('bkMsg').textContent='Sauvegarde illisible.'};
+$('imp').onclick=()=>{let d=null;try{d=clean(JSON.parse($('backup').value))}catch(e){}if(d){const now=Date.now();d.exT=d.remT=d.gcalT=now;for(const r of Object.values(d.log)){r.t={};for(const id in r.v)r.t[id]=now}S=d;save();render();fillNotif();sync();$('bkMsg').textContent='Restaurée.'}else $('bkMsg').textContent='Sauvegarde illisible.'};
 
 $('nForm').onsubmit=e=>{
   e.preventDefault();
-  S.gcal={on:$('nOn').checked,time:$('nTime').value,msg:$('nMsg').value.trim()||'Programme pas fait',url:$('nUrl').value.trim()};
+  const g={on:$('nOn').checked,time:$('nTime').value,msg:$('nMsg').value.trim()||'Programme pas fait',url:$('nUrl').value.trim()};
+  if(g.on!==S.gcal.on||g.time!==S.gcal.time||g.msg!==S.gcal.msg)S.gcalT=Date.now();
+  S.gcal=g;
   save();nStatus='';$('nState').textContent='Envoi…';sync();
 };
 $('nCopy').onclick=()=>navigator.clipboard?.writeText($('code').value).then(()=>$('nCopy').textContent='Code copié').catch(()=>$('code').select());
@@ -325,7 +427,7 @@ $('nTest').onclick=()=>{
   S.gcal.url=$('nUrl').value.trim();save();
   if(!scriptUrl()){renderNotif();return}
   $('nState').textContent='Envoi…';
-  call({test:1}).then(()=>$('nState').textContent='E-mail de test envoyé.').catch(e=>{nStatus='err';nError=e.message;renderNotif()});
+  call('?test=1').then(()=>$('nState').textContent='E-mail de test envoyé.').catch(e=>{nStatus='err';nError=e.message;renderNotif()});
 };
 
 function render(){
@@ -337,6 +439,7 @@ function show(t){tab=t;for(const b of document.querySelectorAll('nav button')){b
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();sync()}});
 window.addEventListener('online',sync);
+setInterval(()=>{if(!document.hidden)sync()},60000);
 picker($('exDays'),exDays);picker($('remDays'),remDays);
 function start(d){show(d?.tab||'today');render();fillNotif();sync()}
 window.claude?.hot?.snapshot(()=>({tab}));
